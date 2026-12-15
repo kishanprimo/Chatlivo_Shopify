@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { useFetcher, useLoaderData } from "react-router";
+import { useAppBridge } from "@shopify/app-bridge-react";
 import { authenticate } from "../shopify.server";
 import {
   cancelCharges,
@@ -80,19 +81,26 @@ export default function Plans() {
   const fetcher = useFetcher<typeof action>();
   const busy = fetcher.state !== "idle";
   const started = useRef(false);
+  const shopify = useAppBridge();
 
   // Coming from chatlivo.com with a plan chosen: go straight to Shopify's
-  // approval page (a POST, so a stray link never creates a charge by itself)
+  // approval page (a POST, so a stray link never creates a charge by itself).
+  // The POST must carry a session token, which App Bridge only adds once it
+  // is ready: wait for the token first, or the action answers 401.
   const canSubscribe = Boolean(plan && plan.id !== state?.current_plan?.id);
   useEffect(() => {
     if (canSubscribe && plan && !started.current) {
       started.current = true;
-      fetcher.submit(
-        { intent: "subscribe", plan_id: String(plan.id) },
-        { method: "post" },
-      );
+      void shopify
+        .idToken()
+        .then(() =>
+          fetcher.submit(
+            { intent: "subscribe", plan_id: String(plan.id) },
+            { method: "post" },
+          ),
+        );
     }
-  }, [canSubscribe, plan, fetcher]);
+  }, [canSubscribe, plan, fetcher, shopify]);
 
   if (!state) {
     return (
