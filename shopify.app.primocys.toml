@@ -15,6 +15,13 @@ scopes = "read_products,read_themes"
 optional_scopes = [ ]
 use_legacy_install_flow = false
 
+# Servers the app's code loads from on the online store (required for apps
+# with a theme app extension). The theme embed loads loader.js and the chat
+# iframe from the widget host; the iframe makes its own API and socket calls
+# from its own page, not from the storefront.
+[network_access]
+allowed_sources = [ "https://widget.chatlivo.com" ]
+
 [auth]
 redirect_urls = [ "https://app.chatlivo.com/auth/callback" ]
 
