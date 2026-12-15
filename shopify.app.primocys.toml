@@ -32,6 +32,11 @@ api_version = "2026-10"
   uri = "/webhooks/app/uninstalled"
   topics = [ "app/uninstalled" ]
 
+  # Charge approved / declined / frozen / cancelled (Shopify Billing)
+  [[webhooks.subscriptions]]
+  uri = "/webhooks/app/subscriptions/update"
+  topics = [ "app_subscriptions/update" ]
+
   # Mandatory GDPR compliance webhooks (required for App Store review)
   [[webhooks.subscriptions]]
   uri = "/webhooks/compliance"
