@@ -1,0 +1,232 @@
+import type { AdminContext } from "./onboarding.server";
+import { chatlivoBackendFetch } from "./chatlivoBackend.server";
+
+// Paid plans of this app are charged by Shopify (Billing API). Prices and
+// limits come from the Chatlivo backend (one source of truth with the
+// dashboard); the browser only ever sends a plan id.
+
+const BACKEND_TIMEOUT_MS = 8000;
+
+// Test charges are never billed. Development stores cannot pay real charges,
+// so they always get test charges; production stores stay real unless the
+// SHOPIFY_BILLING_TEST override is set.
+const FORCE_TEST_CHARGES = process.env.SHOPIFY_BILLING_TEST === "true";
+
+async function useTestCharges(admin: AdminContext["admin"]): Promise<boolean> {
+  if (FORCE_TEST_CHARGES) return true;
+  try {
+    const response = await admin.graphql(
+      `#graphql
+      query ShopPlan { shop { plan { partnerDevelopment } } }`,
+    );
+    const json = await response.json();
+    return json.data?.shop?.plan?.partnerDevelopment === true;
+  } catch {
+    return false;
+  }
+}
+
+export type BillingPlan = {
+  id: number;
+  name: string;
+  price: number;
+  billing_cycle: "monthly" | "yearly";
+  limits: {
+    agents: number;
+    domains: number;
+    monthly_chat_visitors: number;
+    whatsapp_channel: boolean;
+    branding: boolean;
+  };
+};
+
+export type BillingState = {
+  current_plan: {
+    id: number;
+    name: string;
+    price: number;
+    billing_cycle: string;
+  } | null;
+  plans: BillingPlan[];
+};
+
+export type ShopifyCharge = {
+  id: string;
+  name: string;
+  status: string;
+  currentPeriodEnd: string | null;
+  test: boolean;
+};
+
+async function backendJson(path: string, body: unknown) {
+  const response = await chatlivoBackendFetch(path, body, {
+    timeoutMs: BACKEND_TIMEOUT_MS,
+  });
+  const json = await response.json().catch(() => null);
+  return { ok: response.ok, data: json?.data ?? null };
+}
+
+export async function getBillingState(shop: string): Promise<BillingState | null> {
+  try {
+    const { ok, data } = await backendJson("/shopify/billing/state", {
+      shop_domain: shop,
+    });
+    return ok && data ? (data as BillingState) : null;
+  } catch (error) {
+    console.error(
+      `Billing state failed for ${shop}:`,
+      error instanceof Error ? error.message : String(error),
+    );
+    return null;
+  }
+}
+
+// The app's charges as Shopify reports them (the source of truth)
+export async function getActiveCharges(
+  admin: AdminContext["admin"],
+): Promise<ShopifyCharge[]> {
+  const response = await admin.graphql(`
+    query ActiveCharges {
+      currentAppInstallation {
+        activeSubscriptions {
+          id
+          name
+          status
+          currentPeriodEnd
+          test
+        }
+      }
+    }
+  `);
+  const json = await response.json();
+  return json.data?.currentAppInstallation?.activeSubscriptions ?? [];
+}
+
+// Tell the backend what Shopify says about a charge; it grants or removes
+// paid features from that, never from a URL parameter.
+export async function reportCharge(shop: string, charge: ShopifyCharge) {
+  try {
+    await backendJson("/shopify/billing/status", {
+      shop_domain: shop,
+      shopify_subscription_id: charge.id,
+      status: charge.status,
+      current_period_end: charge.currentPeriodEnd,
+    });
+  } catch (error) {
+    console.error(
+      `Billing status report failed for ${shop}:`,
+      error instanceof Error ? error.message : String(error),
+    );
+  }
+}
+
+export type SubscribeResult =
+  | { confirmationUrl: string; error?: undefined }
+  | { error: string; confirmationUrl?: undefined };
+
+// Creates the Shopify charge for a plan and returns Shopify's own
+// confirmation URL. Price and interval come from the backend, not the browser.
+export async function createCharge(
+  { admin, session }: AdminContext,
+  planId: number,
+  returnUrl: string,
+): Promise<SubscribeResult> {
+  const state = await getBillingState(session.shop);
+  const plan = state?.plans.find((p) => p.id === planId);
+  if (!state || !plan) return { error: "This plan is not available." };
+  if (state.current_plan?.id === plan.id) {
+    return { error: "You are already on this plan." };
+  }
+
+  const test = await useTestCharges(admin);
+  const response = await admin.graphql(
+    `#graphql
+    mutation CreateCharge(
+      $name: String!
+      $returnUrl: URL!
+      $test: Boolean
+      $lineItems: [AppSubscriptionLineItemInput!]!
+    ) {
+      appSubscriptionCreate(
+        name: $name
+        returnUrl: $returnUrl
+        test: $test
+        lineItems: $lineItems
+      ) {
+        appSubscription { id }
+        confirmationUrl
+        userErrors { message }
+      }
+    }`,
+    {
+      variables: {
+        name: `Chatlivo ${plan.name} (${plan.billing_cycle})`,
+        returnUrl,
+        test,
+        lineItems: [
+          {
+            plan: {
+              appRecurringPricingDetails: {
+                price: { amount: plan.price, currencyCode: "USD" },
+                interval:
+                  plan.billing_cycle === "yearly" ? "ANNUAL" : "EVERY_30_DAYS",
+              },
+            },
+          },
+        ],
+      },
+    },
+  );
+  const result = (await response.json()).data?.appSubscriptionCreate;
+  const subscriptionId = result?.appSubscription?.id;
+
+  if (!result?.confirmationUrl || !subscriptionId || result.userErrors?.length) {
+    console.error(
+      `Charge creation failed for ${session.shop}:`,
+      JSON.stringify(result?.userErrors ?? []),
+    );
+    return { error: "We couldn't start the subscription. Please try again." };
+  }
+
+  // The backend remembers which plan this charge is for. Nothing is granted
+  // until Shopify reports it ACTIVE.
+  const recorded = await backendJson("/shopify/billing/pending", {
+    shop_domain: session.shop,
+    plan_id: plan.id,
+    shopify_subscription_id: subscriptionId,
+  }).catch(() => ({ ok: false }));
+  if (!recorded.ok) {
+    return { error: "We couldn't start the subscription. Please try again." };
+  }
+
+  return { confirmationUrl: result.confirmationUrl };
+}
+
+// Cancels the app's live charge(s) at Shopify and reports the result
+export async function cancelCharges({ admin, session }: AdminContext) {
+  const charges = (await getActiveCharges(admin)).filter(
+    (c) => c.status === "ACTIVE",
+  );
+  for (const charge of charges) {
+    const response = await admin.graphql(
+      `#graphql
+      mutation CancelCharge($id: ID!) {
+        appSubscriptionCancel(id: $id) {
+          appSubscription { id status }
+          userErrors { message }
+        }
+      }`,
+      { variables: { id: charge.id } },
+    );
+    const result = (await response.json()).data?.appSubscriptionCancel;
+    if (result?.userErrors?.length) {
+      console.error(
+        `Charge cancel failed for ${session.shop}:`,
+        JSON.stringify(result.userErrors),
+      );
+      return { error: "We couldn't cancel the subscription. Please try again." };
+    }
+    await reportCharge(session.shop, { ...charge, status: "CANCELLED" });
+  }
+  return { error: null };
+}
