@@ -20,7 +20,6 @@ import {
 } from "../services/products.server";
 import {
   chatlivoConnectUrl,
-  dashboardLoginUrl,
   getOnboarding,
 } from "../services/onboarding.server";
 import {
@@ -80,8 +79,6 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     if (!connectUrl) onboarding.action = "error";
   }
 
-  const dashboardUrl = dashboardLoginUrl(onboarding);
-
   // The store's catalog, which agents share in chats from the Chatlivo inbox,
   // and whether the app embed is on in the live theme (setup step 2)
   let products: { count: number; items: ProductSummary[] } | null = null;
@@ -115,7 +112,6 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     storeUrl: `https://${session.shop}`,
     // true/false from the live theme; null when it could not be read
     embedEnabled,
-    dashboardUrl,
     connectUrl,
     products,
     // Last time the storefront loaded the widget via the theme embed (from
@@ -145,7 +141,6 @@ export default function AppIndex() {
     workspaceName,
     storeUrl,
     embedEnabled,
-    dashboardUrl,
     connectUrl,
     themeEditorUrl,
     products,
@@ -305,15 +300,10 @@ export default function AppIndex() {
 
         <s-section heading="Next steps">
           <s-paragraph>
-            Reply to shoppers from the Chatlivo dashboard or the Chatlivo
-            mobile app. In the dashboard you can also set up AI answers,
-            business hours and the look of your chat widget.
+            Reply to shoppers by logging in to your Chatlivo account on
+            chatlivo.com or in the Chatlivo mobile app. There you can also set
+            up AI answers, business hours and the look of your chat widget.
           </s-paragraph>
-          {dashboardUrl && (
-            <s-button href={dashboardUrl} target="_blank">
-              Open Chatlivo dashboard
-            </s-button>
-          )}
         </s-section>
 
         {connectExisting}
