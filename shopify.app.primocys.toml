@@ -3,8 +3,8 @@
 client_id = "0952011a9c7287f586f3098f7671b7aa"
 application_url = "https://app.chatlivo.com"
 embedded = true
-# 30 characters is Shopify's maximum for an app name
-name = "Chatlivo ‑ Live Chat & Chatbots"
+# Shopify CLI rejects app names of 30 characters or more
+name = "Chatlivo ‑ Live Chat & AI"
 # URL slug of the app in the Shopify admin: /apps/chatlivo-chat (like Tidio's /apps/tidio-chat)
 handle = "chatlivo-chat"
 
