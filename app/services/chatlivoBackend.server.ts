@@ -5,7 +5,11 @@
 export const CHATLIVO_BACKEND_URL =
   process.env.CHATLIVO_BACKEND_URL || "https://api.chatlivo.com";
 
-export function chatlivoBackendFetch(path: string, body: unknown) {
+export function chatlivoBackendFetch(
+  path: string,
+  body: unknown,
+  options: { timeoutMs?: number } = {},
+) {
   const internalKey = process.env.CHATLIVO_INTERNAL_KEY;
   if (!internalKey) {
     throw new Error("CHATLIVO_INTERNAL_KEY is not set");
@@ -18,5 +22,8 @@ export function chatlivoBackendFetch(path: string, body: unknown) {
       "X-Chatlivo-Internal-Key": internalKey,
     },
     body: JSON.stringify(body),
+    ...(options.timeoutMs
+      ? { signal: AbortSignal.timeout(options.timeoutMs) }
+      : {}),
   });
 }
