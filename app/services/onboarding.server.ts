@@ -17,6 +17,13 @@ export type Onboarding = {
     days: number;
     plan_name: string | null;
     ai_active: boolean;
+    // Livo AI token pool in force; null when the workspace has none
+    ai_plan?: {
+      name: string | null;
+      trial: boolean;
+      used_percent: number;
+      period_end: string | null;
+    } | null;
     chats: number;
     ai_chats: number;
     unanswered_questions: number;

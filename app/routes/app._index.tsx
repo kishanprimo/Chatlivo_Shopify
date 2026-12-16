@@ -64,6 +64,16 @@ function Metric({ label, value }: { label: string; value: number }) {
   );
 }
 
+// "12 Nov 2026"; the same on server and browser
+function formatDate(iso: string) {
+  return new Date(iso).toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+}
+
 // "today", "yesterday" or "on 12 Nov"
 function formatSeen(iso: string) {
   const seen = new Date(iso);
@@ -304,6 +314,30 @@ export default function AppIndex() {
                   <s-button href={dashboardUrl.replace(/dashboard$/, "livo-ai")} target="_blank">
                     Open in Chatlivo
                   </s-button>
+                }
+              />
+              <s-divider />
+              <StatusRow
+                title="Livo AI plan"
+                badge={
+                  overview.ai_plan ? (
+                    <s-badge tone="info">
+                      {overview.ai_plan.trial
+                        ? "Free trial"
+                        : (overview.ai_plan.name ?? "Active")}
+                    </s-badge>
+                  ) : (
+                    <s-badge>Not included</s-badge>
+                  )
+                }
+                text={
+                  overview.ai_plan
+                    ? `${overview.ai_plan.used_percent}% of your AI usage is used${
+                        overview.ai_plan.period_end
+                          ? `. This period ends ${formatDate(overview.ai_plan.period_end)}.`
+                          : "."
+                      }`
+                    : "Your workspace has no Livo AI plan."
                 }
               />
               <s-divider />
