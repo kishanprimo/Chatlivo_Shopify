@@ -54,6 +54,15 @@ function StatusRow({
   );
 }
 
+function Metric({ label, value }: { label: string; value: number }) {
+  return (
+    <s-stack gap="small-200">
+      <s-text color="subdued">{label}</s-text>
+      <s-heading>{value}</s-heading>
+    </s-stack>
+  );
+}
+
 // "today", "yesterday" or "on 12 Nov"
 function formatSeen(iso: string) {
   const seen = new Date(iso);
@@ -69,14 +78,18 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 
   const onboarding = await getOnboarding(context);
 
-  // Not connected yet: the app page opens in admin first (Shopify requires
-  // the app UI right after install), with one button to chatlivo.com where
-  // the merchant logs in or registers; that connects this store and sends
-  // them back here.
+  // Not connected yet: go straight to chatlivo.com (as Tidio does), where the
+  // merchant logs in or registers; that connects this store and sends them
+  // back here.
   let connectUrl: string | null = null;
   if (onboarding.action === "choose") {
     connectUrl = await chatlivoConnectUrl(context);
     if (!connectUrl) onboarding.action = "error";
+    // Page loads only: a data request (it carries the session token in a
+    // header) cannot leave the admin frame, so it gets the button instead
+    else if (!request.headers.has("authorization")) {
+      return context.redirect(connectUrl, { target: "_top" });
+    }
   }
 
   // The store's catalog, which agents share in chats from the Chatlivo inbox,
@@ -114,6 +127,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     embedEnabled,
     connectUrl,
     products,
+    overview: onboarding.overview ?? null,
+    dashboardUrl: `${import.meta.env.VITE_CHATLIVO_APP_URL}/dashboard`,
     // Last time the storefront loaded the widget via the theme embed (from
     // chatlivo-api; null when not seen in the last 30 days)
     widgetSeenAt: onboarding.widget_last_seen_at ?? null,
@@ -145,6 +160,8 @@ export default function AppIndex() {
     themeEditorUrl,
     products,
     widgetSeenAt,
+    overview,
+    dashboardUrl,
   } = useLoaderData<typeof loader>();
   const fetcher = useFetcher<typeof action>();
   const revalidator = useRevalidator();
@@ -186,7 +203,15 @@ export default function AppIndex() {
     const doneBadge = <s-badge tone="success">Done</s-badge>;
 
     return (
-      <s-page heading="Welcome to Chatlivo">
+      <s-page heading="Chatlivo">
+        <s-button
+          slot="primary-action"
+          variant="primary"
+          href={dashboardUrl}
+          target="_blank"
+        >
+          Open Chatlivo panel
+        </s-button>
         {errorBanner}
         {!embedOn && (
           <s-banner tone="warning" heading="Chat widget is not live yet">
@@ -194,7 +219,7 @@ export default function AppIndex() {
             shoppers can see the chat on your store.
           </s-banner>
         )}
-        <s-section heading="Set up your chat">
+        <s-section heading="Chatlivo on your store">
           <s-stack gap="base">
             <StatusRow
               title="1. Connect your Chatlivo account"
@@ -253,6 +278,53 @@ export default function AppIndex() {
             />
           </s-stack>
         </s-section>
+
+        {overview && (
+          <s-section heading="AI agent and plan">
+            <s-stack gap="base">
+              <StatusRow
+                title="Livo AI agent"
+                badge={
+                  overview.ai_active ? (
+                    <s-badge tone="success">Active</s-badge>
+                  ) : (
+                    <s-badge>Off</s-badge>
+                  )
+                }
+                text={
+                  overview.ai_active
+                    ? "Livo AI answers your shoppers’ questions."
+                    : "Set up Livo AI in Chatlivo to answer shoppers automatically."
+                }
+                action={
+                  <s-button href={dashboardUrl.replace(/dashboard$/, "livo-ai")} target="_blank">
+                    Open in Chatlivo
+                  </s-button>
+                }
+              />
+              <s-divider />
+              <StatusRow
+                title="Your plan"
+                badge={<s-badge tone="info">{overview.plan_name ?? "Free"}</s-badge>}
+                text="Paid plans are billed by Shopify."
+                action={<s-button href="/app/plans">Manage plan</s-button>}
+              />
+            </s-stack>
+          </s-section>
+        )}
+
+        {overview && (
+          <s-section heading={`Customer service, last ${overview.days} days`}>
+            <s-stack direction="inline" gap="large">
+              <Metric label="Conversations" value={overview.chats} />
+              <Metric label="Handled with Livo AI" value={overview.ai_chats} />
+              <Metric
+                label="Questions waiting for an answer"
+                value={overview.unanswered_questions}
+              />
+            </s-stack>
+          </s-section>
+        )}
 
         {products && (
           <s-section heading="Products in chat">
@@ -357,11 +429,11 @@ function ConnectExisting({
   onConnect: () => void;
 }) {
   return (
-    <s-section heading="Use another Chatlivo account?">
+    <s-section heading="Troubleshooting">
       <s-paragraph>
-        To move this store to another Chatlivo account, log in to that
-        account on chatlivo.com and confirm this store. The store and its
-        chat widget then switch to that account.
+        If something is wrong with the connection, or you want to move this
+        store to another Chatlivo account, reconnect: log in on chatlivo.com
+        and confirm this store.
       </s-paragraph>
       {connectUrl ? (
         <s-stack gap="base">
@@ -374,7 +446,7 @@ function ConnectExisting({
         </s-stack>
       ) : (
         <s-button onClick={onConnect} loading={submitting} disabled={disabled}>
-          Connect existing Chatlivo account
+          Reconnect store
         </s-button>
       )}
     </s-section>
