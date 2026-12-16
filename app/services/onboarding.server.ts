@@ -12,6 +12,15 @@ export type Onboarding = {
   organization_id?: number;
   chatbot_id?: number | null;
   widget_last_seen_at?: string | null;
+  // "login" only: plan, AI agent and chat numbers of the workspace
+  overview?: {
+    days: number;
+    plan_name: string | null;
+    ai_active: boolean;
+    chats: number;
+    ai_chats: number;
+    unanswered_questions: number;
+  } | null;
   // "login" only: the connected Chatlivo workspace
   organization?: { name?: string | null } | null;
   // "choose" only: the store email already has a Chatlivo account
