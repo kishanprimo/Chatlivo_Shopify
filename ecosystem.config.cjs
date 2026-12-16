@@ -55,6 +55,12 @@ module.exports = {
 
         // Also baked into the client bundle at build time
         VITE_CHATLIVO_APP_URL: env.VITE_CHATLIVO_APP_URL || "https://chatlivo.com",
+
+        // Shopify Billing test/real charges (app/services/billing.server.ts).
+        // Comma-separated dev stores that must be charged like real merchants
+        SHOPIFY_BILLING_REAL_SHOPS: env.SHOPIFY_BILLING_REAL_SHOPS || "",
+        // "true" forces test charges for every other store (leave unset in production)
+        SHOPIFY_BILLING_TEST: env.SHOPIFY_BILLING_TEST || "",
       },
       instances: 1,
       // npm is not a node script, so pm2 cluster mode cannot run it
