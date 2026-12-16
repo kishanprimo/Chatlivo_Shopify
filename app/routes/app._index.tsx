@@ -20,6 +20,7 @@ import {
 } from "../services/products.server";
 import {
   chatlivoConnectUrl,
+  claimConnectRedirect,
   getOnboarding,
 } from "../services/onboarding.server";
 import {
@@ -78,16 +79,19 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 
   const onboarding = await getOnboarding(context);
 
-  // Not connected yet: go straight to chatlivo.com (as Tidio does), where the
-  // merchant logs in or registers; that connects this store and sends them
-  // back here.
+  // Not connected yet: right after install go straight to chatlivo.com (as
+  // Tidio does), where the merchant logs in or registers; that connects this
+  // store and sends them back here. Later opens stay in admin.
   let connectUrl: string | null = null;
   if (onboarding.action === "choose") {
     connectUrl = await chatlivoConnectUrl(context);
     if (!connectUrl) onboarding.action = "error";
     // Page loads only: a data request (it carries the session token in a
-    // header) cannot leave the admin frame, so it gets the button instead
-    else if (!request.headers.has("authorization")) {
+    // header) cannot leave the admin frame, so it gets the page instead
+    else if (
+      !request.headers.has("authorization") &&
+      (await claimConnectRedirect(context))
+    ) {
       return context.redirect(connectUrl, { target: "_top" });
     }
   }
@@ -383,24 +387,63 @@ export default function AppIndex() {
     );
   }
 
-  // Not connected: one button to chatlivo.com (log in or register there)
+  // Installed but not connected yet: the same page layout, with what is
+  // missing and a button to chatlivo.com (log in or register there)
   if (status === "choose" && connectUrl) {
+    const connectButton = (
+      <s-button variant="primary" href={connectUrl} target="_top">
+        Connect to Chatlivo
+      </s-button>
+    );
+
     return (
-      <s-page heading="Welcome to Chatlivo">
-        <s-section heading="Connect your store to Chatlivo">
+      <s-page heading="Chatlivo">
+        <s-banner tone="critical" heading="Your store is not connected to Chatlivo">
           <s-stack gap="base">
             <s-paragraph>
-              Log in to your Chatlivo account or create one for free on
-              chatlivo.com. Your store connects automatically, your store
-              domain is added as your Chatlivo website, and you come back here
-              to switch the chat widget on.
+              The app is installed, but the chat does not show on your store
+              yet. Log in to your Chatlivo account or create one for free; you
+              come back here once the store is connected.
             </s-paragraph>
-            <s-stack direction="inline">
-              <s-button variant="primary" href={connectUrl} target="_top">
-                Continue to Chatlivo
-              </s-button>
-            </s-stack>
+            <s-stack direction="inline">{connectButton}</s-stack>
           </s-stack>
+        </s-banner>
+
+        <s-section heading="Chatlivo on your store">
+          <s-stack gap="base">
+            <StatusRow
+              title="Chatlivo account"
+              badge={<s-badge tone="warning">Not connected</s-badge>}
+              text="Connect your store to start chatting with shoppers."
+            />
+            <s-divider />
+            <StatusRow
+              title="Chat widget"
+              badge={<s-badge tone="warning">Not detected</s-badge>}
+              text="After connecting, turn on the Chatlivo app embed in your theme."
+            />
+            <s-divider />
+            <StatusRow
+              title="Livo AI agent"
+              badge={<s-badge>Off</s-badge>}
+              text="Set up Livo AI in Chatlivo to answer shoppers automatically."
+            />
+          </s-stack>
+        </s-section>
+
+        <s-section heading="Customer service">
+          <s-paragraph>
+            No conversations yet. They appear here after your store is
+            connected.
+          </s-paragraph>
+        </s-section>
+
+        <s-section heading="Troubleshooting">
+          <s-paragraph>
+            Already connected and still seeing this page? Reload it, or connect
+            your store again.
+          </s-paragraph>
+          {connectButton}
         </s-section>
       </s-page>
     );

@@ -163,3 +163,62 @@ export function dashboardLoginUrl(
 
   return `${import.meta.env.VITE_CHATLIVO_APP_URL}/shopify-login?${params.toString()}`;
 }
+
+// True only the first time it is asked after an install: the app sends a new,
+// unconnected store to chatlivo.com once, then stays in Shopify admin. The
+// flag is app data on the installation, so Shopify drops it on uninstall.
+// False when it cannot be read or saved, so the merchant is never bounced
+// on every open.
+export async function claimConnectRedirect({
+  admin,
+  session,
+}: AdminContext): Promise<boolean> {
+  try {
+    const response = await admin.graphql(`
+      query ConnectRedirectFlag {
+        currentAppInstallation {
+          id
+          metafield(namespace: "onboarding", key: "connect_redirected") {
+            value
+          }
+        }
+      }
+    `);
+    const installation = (await response.json()).data?.currentAppInstallation;
+    if (!installation || installation.metafield) return false;
+
+    const saved = await admin.graphql(
+      `
+        mutation SetConnectRedirectFlag($metafields: [MetafieldsSetInput!]!) {
+          metafieldsSet(metafields: $metafields) {
+            userErrors {
+              field
+              message
+            }
+          }
+        }
+      `,
+      {
+        variables: {
+          metafields: [
+            {
+              ownerId: installation.id,
+              namespace: "onboarding",
+              key: "connect_redirected",
+              type: "boolean",
+              value: "true",
+            },
+          ],
+        },
+      },
+    );
+    const result = (await saved.json()).data?.metafieldsSet;
+    return Boolean(result) && result.userErrors.length === 0;
+  } catch (error) {
+    console.error(
+      `Connect redirect flag failed for ${session.shop}:`,
+      error instanceof Error ? error.message : String(error),
+    );
+    return false;
+  }
+}
