@@ -61,7 +61,10 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     plan,
     intent,
     subscribeError,
-    hasActiveCharge: charges.some((c) => c.status === "ACTIVE"),
+    // Shopify's list, or the charge the backend granted the plan from
+    hasPaidCharge:
+      charges.some((c) => c.status === "ACTIVE") ||
+      Boolean(state?.shopify_subscription_id),
     frozen: charges.some((c) => c.status === "FROZEN"),
   };
 };
@@ -81,7 +84,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
 };
 
 export default function Plans() {
-  const { state, plan, intent, subscribeError, hasActiveCharge, frozen } =
+  const { state, plan, intent, subscribeError, hasPaidCharge, frozen } =
     useLoaderData<typeof loader>();
   const fetcher = useFetcher<typeof action>();
   const busy = fetcher.state !== "idle";
@@ -141,7 +144,7 @@ export default function Plans() {
         </s-section>
       )}
 
-      {(hasActiveCharge || intent === "cancel") && (
+      {(hasPaidCharge || intent === "cancel") && (
         <s-section heading="Cancel paid plan">
           <s-stack gap="base">
             <s-paragraph>
@@ -150,7 +153,8 @@ export default function Plans() {
             </s-paragraph>
             <s-button
               tone="critical"
-              disabled={busy || !hasActiveCharge}
+              disabled={busy || !hasPaidCharge}
+              loading={busy}
               onClick={() =>
                 fetcher.submit({ intent: "cancel" }, { method: "post" })
               }

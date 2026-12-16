@@ -19,7 +19,7 @@ const REAL_CHARGE_SHOPS = (process.env.SHOPIFY_BILLING_REAL_SHOPS ?? "")
   .map((shop) => shop.trim().toLowerCase())
   .filter(Boolean);
 
-async function useTestCharges(
+async function needsTestCharge(
   admin: AdminContext["admin"],
   shop: string,
 ): Promise<boolean> {
@@ -61,6 +61,8 @@ export type BillingState = {
     billing_cycle: string;
   } | null;
   plans: BillingPlan[];
+  // The live Shopify charge the backend granted the plan from, if any
+  shopify_subscription_id?: string | null;
 };
 
 export type ShopifyCharge = {
@@ -164,7 +166,7 @@ export async function createCharge(
     return { error: "You are already on this plan." };
   }
 
-  const test = await useTestCharges(admin, session.shop);
+  const test = await needsTestCharge(admin, session.shop);
   const response = await admin.graphql(
     `#graphql
     mutation CreateCharge(
@@ -231,31 +233,67 @@ export async function createCharge(
   return { confirmationUrl: result.confirmationUrl };
 }
 
-// Cancels the app's live charge(s) at Shopify and reports the result
+// Cancels the app's live charge(s) at Shopify and reports the result. The
+// backend's subscription id is the fallback when Shopify's list of active
+// charges is empty or cannot be read, so a paid plan can always be cancelled.
 export async function cancelCharges({ admin, session }: AdminContext) {
-  const charges = (await getActiveCharges(admin)).filter(
-    (c) => c.status === "ACTIVE",
-  );
-  for (const charge of charges) {
-    const response = await admin.graphql(
-      `#graphql
-      mutation CancelCharge($id: ID!) {
-        appSubscriptionCancel(id: $id) {
-          appSubscription { id status }
-          userErrors { message }
-        }
-      }`,
-      { variables: { id: charge.id } },
+  const failed = {
+    error: "We couldn't cancel the subscription. Please try again.",
+  };
+
+  let ids: string[] = [];
+  try {
+    ids = (await getActiveCharges(admin))
+      .filter((c) => c.status === "ACTIVE")
+      .map((c) => c.id);
+  } catch (error) {
+    console.error(
+      `Charge check failed for ${session.shop}:`,
+      error instanceof Error ? error.message : String(error),
     );
-    const result = (await response.json()).data?.appSubscriptionCancel;
-    if (result?.userErrors?.length) {
+  }
+  if (!ids.length) {
+    const id = (await getBillingState(session.shop))?.shopify_subscription_id;
+    if (id) ids = [id];
+  }
+  if (!ids.length) {
+    return { error: "We couldn't find an active subscription to cancel." };
+  }
+
+  for (const id of ids) {
+    try {
+      const response = await admin.graphql(
+        `#graphql
+        mutation CancelCharge($id: ID!) {
+          appSubscriptionCancel(id: $id) {
+            appSubscription { id status }
+            userErrors { message }
+          }
+        }`,
+        { variables: { id } },
+      );
+      const result = (await response.json()).data?.appSubscriptionCancel;
+      if (!result?.appSubscription || result.userErrors?.length) {
+        console.error(
+          `Charge cancel failed for ${session.shop}:`,
+          JSON.stringify(result?.userErrors ?? []),
+        );
+        return failed;
+      }
+    } catch (error) {
       console.error(
         `Charge cancel failed for ${session.shop}:`,
-        JSON.stringify(result.userErrors),
+        error instanceof Error ? error.message : String(error),
       );
-      return { error: "We couldn't cancel the subscription. Please try again." };
+      return failed;
     }
-    await reportCharge(session.shop, { ...charge, status: "CANCELLED" });
+    await reportCharge(session.shop, {
+      id,
+      name: "",
+      status: "CANCELLED",
+      currentPeriodEnd: null,
+      test: false,
+    });
   }
   return { error: null };
 }
