@@ -56,20 +56,20 @@ and not run end to end, **[not verified]**.
     - authenticates the merchant (session token),
     - asks Shopify for the store's current app charges and reports them to the API,
     - asks the API for the plan list and picks the plan with `planId`. **[code]**
-12. The page shows "Subscribe to <plan>: $<price> / <month|year>, billed by Shopify. You are
-    being taken to Shopify to approve it." with a **Continue to Shopify** button, and starts the
-    subscribe request by itself. It is a POST, so a link alone never creates a charge. **[code]**
-13. The action (`createCharge`, `billing.server.ts`):
-    - reads price and interval from the API (the browser only sends a plan id),
+12. If the plan is not the current one, the same loader creates the charge (`createCharge`,
+    `billing.server.ts`) while the page is loading:
+    - reads price and interval from the API (the browser only names a plan id),
     - creates the charge with `appSubscriptionCreate` (development stores get test charges),
-    - tells the API which plan the charge is for (`/shopify/billing/pending`, grants nothing yet),
-    - redirects the top window to Shopify's `confirmationUrl`. **[code]**
+    - tells the API which plan the charge is for (`/shopify/billing/pending`, grants nothing yet). **[code]**
+13. The loader redirects the top window to Shopify's `confirmationUrl`. If the charge cannot
+    be created, the page shows the error with **Try again**. Opening the link alone creates only
+    a *pending* charge, which gives nothing until the merchant approves it. **[code]**
 
-**Result of the run: step 11/12 ended in a white page "401 Unauthorized"** on
-`/apps/chatlivo-chat/app/plans?plan=10`, so the approval page was not reached. **[seen]**
-Likely cause (not confirmed, server logs not read): the automatic POST in step 12 ran
-before App Bridge could attach the session token, so `authenticate.admin` refused it.
-The branch `fix/plans-wait-for-app-bridge` waits for the session token before submitting.
+**Earlier runs ended in a white page "401 Unauthorized"** on
+`/apps/chatlivo-chat/app/plans?plan=10`: the page then started the subscribe request as an
+automatic POST. Waiting for the App Bridge session token did not help. **[seen]**
+Likely cause (not confirmed, server logs not read): a fetch POST could not take the merchant
+out of the admin frame to Shopify's page. Steps 12-13 now redirect during the page load.
 **[not verified]**
 
 ## Phase 5: Shopify "Approve subscription"
