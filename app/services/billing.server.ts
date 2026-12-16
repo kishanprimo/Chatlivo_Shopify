@@ -12,7 +12,18 @@ const BACKEND_TIMEOUT_MS = 8000;
 // SHOPIFY_BILLING_TEST override is set.
 const FORCE_TEST_CHARGES = process.env.SHOPIFY_BILLING_TEST === "true";
 
-async function useTestCharges(admin: AdminContext["admin"]): Promise<boolean> {
+// Development stores that should behave like a real merchant's (a real charge,
+// so Approve stays off without a payment method). Comma-separated domains.
+const REAL_CHARGE_SHOPS = (process.env.SHOPIFY_BILLING_REAL_SHOPS ?? "")
+  .split(",")
+  .map((shop) => shop.trim().toLowerCase())
+  .filter(Boolean);
+
+async function useTestCharges(
+  admin: AdminContext["admin"],
+  shop: string,
+): Promise<boolean> {
+  if (REAL_CHARGE_SHOPS.includes(shop.toLowerCase())) return false;
   if (FORCE_TEST_CHARGES) return true;
   try {
     const response = await admin.graphql(
@@ -31,6 +42,8 @@ export type BillingPlan = {
   name: string;
   price: number;
   billing_cycle: "monthly" | "yearly";
+  // Percent off the first billing cycle while an offer runs, else null
+  offer_discount_percent?: number | null;
   limits: {
     agents: number;
     domains: number;
@@ -120,6 +133,19 @@ export async function reportCharge(shop: string, charge: ShopifyCharge) {
   }
 }
 
+// The running offer as a Shopify discount on the first billing cycle only,
+// the same way chatlivo.com sells it
+function offerDiscount(plan: BillingPlan) {
+  const percent = Number(plan.offer_discount_percent) || 0;
+  if (percent <= 0 || percent >= 100) return {};
+  return {
+    discount: {
+      value: { percentage: percent / 100 },
+      durationLimitInIntervals: 1,
+    },
+  };
+}
+
 export type SubscribeResult =
   | { confirmationUrl: string; error?: undefined }
   | { error: string; confirmationUrl?: undefined };
@@ -138,7 +164,7 @@ export async function createCharge(
     return { error: "You are already on this plan." };
   }
 
-  const test = await useTestCharges(admin);
+  const test = await useTestCharges(admin, session.shop);
   const response = await admin.graphql(
     `#graphql
     mutation CreateCharge(
@@ -168,6 +194,7 @@ export async function createCharge(
             plan: {
               appRecurringPricingDetails: {
                 price: { amount: plan.price, currencyCode: "USD" },
+                ...offerDiscount(plan),
                 interval:
                   plan.billing_cycle === "yearly" ? "ANNUAL" : "EVERY_30_DAYS",
               },
@@ -194,6 +221,8 @@ export async function createCharge(
     shop_domain: session.shop,
     plan_id: plan.id,
     shopify_subscription_id: subscriptionId,
+    // Lets chatlivo.com send the merchant back to an unfinished approval
+    confirmation_url: result.confirmationUrl,
   }).catch(() => ({ ok: false }));
   if (!recorded.ok) {
     return { error: "We couldn't start the subscription. Please try again." };

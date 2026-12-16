@@ -125,7 +125,11 @@ export default function Plans() {
           <s-stack gap="base">
             <s-banner tone="critical">{subscribeError}</s-banner>
             <s-paragraph>
-              {`${plan.name}: $${plan.price} / ${per}, billed by Shopify.`}
+              {`${plan.name}: $${plan.price} / ${per}, billed by Shopify.${
+                plan.offer_discount_percent
+                  ? ` ${plan.offer_discount_percent}% off the first ${per}.`
+                  : ""
+              }`}
             </s-paragraph>
             <s-button
               variant="primary"
