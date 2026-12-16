@@ -1,7 +1,5 @@
-import { useEffect, useRef } from "react";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { useFetcher, useLoaderData } from "react-router";
-import { useAppBridge } from "@shopify/app-bridge-react";
 import { authenticate } from "../shopify.server";
 import {
   cancelCharges,
@@ -42,10 +40,27 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       ? (state?.plans.find((p) => p.id === planId) ?? null)
       : null;
 
+  const intent = url.searchParams.get("intent") === "cancel" ? "cancel" : "view";
+
+  // Coming from chatlivo.com with a plan chosen: create the charge and send
+  // the merchant straight to Shopify's approval page. This is a page load, so
+  // Shopify's own redirect out of the admin frame applies (a fetch POST cannot
+  // leave the frame). The charge only exists once the merchant approves it.
+  let subscribeError: string | null = null;
+  if (plan && intent !== "cancel" && plan.id !== state?.current_plan?.id) {
+    const returnUrl = `https://${session.shop}/admin/apps/${process.env.SHOPIFY_API_KEY}/app/plans`;
+    const result = await createCharge(context, plan.id, returnUrl);
+    if (result.confirmationUrl) {
+      return context.redirect(result.confirmationUrl, { target: "_top" });
+    }
+    subscribeError = result.error ?? "We couldn't start the subscription.";
+  }
+
   return {
     state,
     plan,
-    intent: url.searchParams.get("intent") === "cancel" ? "cancel" : "view",
+    intent,
+    subscribeError,
     hasActiveCharge: charges.some((c) => c.status === "ACTIVE"),
     frozen: charges.some((c) => c.status === "FROZEN"),
   };
@@ -61,46 +76,15 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     return { error: result.error };
   }
 
-  const planId = Number(form.get("plan_id"));
-  if (intent !== "subscribe" || !Number.isInteger(planId) || planId <= 0) {
-    return { error: "Invalid request." };
-  }
-
-  // Shopify sends the merchant back here after they approve or decline
-  const returnUrl = `https://${context.session.shop}/admin/apps/${process.env.SHOPIFY_API_KEY}/app/plans`;
-  const result = await createCharge(context, planId, returnUrl);
-  if (!result.confirmationUrl) return { error: result.error };
-
-  // Shopify's confirmation page must open at the top of the admin
-  return context.redirect(result.confirmationUrl, { target: "_top" });
+  // Subscribing happens in the loader (see above): only cancelling is a POST
+  return { error: "Invalid request." };
 };
 
 export default function Plans() {
-  const { state, plan, intent, hasActiveCharge, frozen } =
+  const { state, plan, intent, subscribeError, hasActiveCharge, frozen } =
     useLoaderData<typeof loader>();
   const fetcher = useFetcher<typeof action>();
   const busy = fetcher.state !== "idle";
-  const started = useRef(false);
-  const shopify = useAppBridge();
-
-  // Coming from chatlivo.com with a plan chosen: go straight to Shopify's
-  // approval page (a POST, so a stray link never creates a charge by itself).
-  // The POST must carry a session token, which App Bridge only adds once it
-  // is ready: wait for the token first, or the action answers 401.
-  const canSubscribe = Boolean(plan && plan.id !== state?.current_plan?.id);
-  useEffect(() => {
-    if (canSubscribe && plan && !started.current) {
-      started.current = true;
-      void shopify
-        .idToken()
-        .then(() =>
-          fetcher.submit(
-            { intent: "subscribe", plan_id: String(plan.id) },
-            { method: "post" },
-          ),
-        );
-    }
-  }, [canSubscribe, plan, fetcher, shopify]);
 
   if (!state) {
     return (
@@ -136,24 +120,18 @@ export default function Plans() {
         </s-paragraph>
       </s-section>
 
-      {plan && canSubscribe && (
+      {plan && subscribeError && (
         <s-section heading={`Subscribe to ${plan.name}`}>
           <s-stack gap="base">
+            <s-banner tone="critical">{subscribeError}</s-banner>
             <s-paragraph>
-              {`${plan.name}: $${plan.price} / ${per}, billed by Shopify. You are being taken to Shopify to approve it.`}
+              {`${plan.name}: $${plan.price} / ${per}, billed by Shopify.`}
             </s-paragraph>
             <s-button
               variant="primary"
-              disabled={busy}
-              loading={busy}
-              onClick={() =>
-                fetcher.submit(
-                  { intent: "subscribe", plan_id: String(plan.id) },
-                  { method: "post" },
-                )
-              }
+              onClick={() => window.location.reload()}
             >
-              Continue to Shopify
+              Try again
             </s-button>
           </s-stack>
         </s-section>
