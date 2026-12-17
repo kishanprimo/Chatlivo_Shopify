@@ -44,6 +44,8 @@ export type BillingPlan = {
   billing_cycle: "monthly" | "yearly";
   // Percent off the first billing cycle while an offer runs, else null
   offer_discount_percent?: number | null;
+  // Livo AI add-on sold with this plan, price per billing cycle in USD
+  ai_addon?: { id: number; name: string; price: number } | null;
   limits: {
     agents: number;
     domains: number;
@@ -63,6 +65,8 @@ export type BillingState = {
   plans: BillingPlan[];
   // The live Shopify charge the backend granted the plan from, if any
   shopify_subscription_id?: string | null;
+  // The Livo AI plan the workspace has now, if any
+  current_ai_plan_id?: number | null;
 };
 
 export type ShopifyCharge = {
@@ -137,12 +141,16 @@ export async function reportCharge(shop: string, charge: ShopifyCharge) {
 
 // The running offer as a Shopify discount on the first billing cycle only,
 // the same way chatlivo.com sells it
-function offerDiscount(plan: BillingPlan) {
+// The offer discounts the plan only: with the Livo AI add-on the discount is
+// the amount taken off the plan price, so the add-on stays at full price.
+function offerDiscount(plan: BillingPlan, withAddon: boolean) {
   const percent = Number(plan.offer_discount_percent) || 0;
   if (percent <= 0 || percent >= 100) return {};
   return {
     discount: {
-      value: { percentage: percent / 100 },
+      value: withAddon
+        ? { amount: Math.round(plan.price * percent) / 100 }
+        : { percentage: percent / 100 },
       durationLimitInIntervals: 1,
     },
   };
@@ -158,13 +166,21 @@ export async function createCharge(
   { admin, session }: AdminContext,
   planId: number,
   returnUrl: string,
+  withAddon = false,
 ): Promise<SubscribeResult> {
   const state = await getBillingState(session.shop);
   const plan = state?.plans.find((p) => p.id === planId);
   if (!state || !plan) return { error: "This plan is not available." };
-  if (state.current_plan?.id === plan.id) {
+  const addon = withAddon ? (plan.ai_addon ?? null) : null;
+  if (withAddon && !addon) return { error: "This add-on is not available." };
+  if (
+    state.current_plan?.id === plan.id &&
+    (state.current_ai_plan_id ?? null) === (addon?.id ?? null)
+  ) {
     return { error: "You are already on this plan." };
   }
+  // Plan and add-on are one charge, billed together every cycle
+  const price = Math.round((plan.price + (addon?.price ?? 0)) * 100) / 100;
 
   const test = await needsTestCharge(admin, session.shop);
   const response = await admin.graphql(
@@ -188,15 +204,15 @@ export async function createCharge(
     }`,
     {
       variables: {
-        name: `Chatlivo ${plan.name} (${plan.billing_cycle})`,
+        name: `Chatlivo ${plan.name}${addon ? ` + ${addon.name}` : ""} (${plan.billing_cycle})`,
         returnUrl,
         test,
         lineItems: [
           {
             plan: {
               appRecurringPricingDetails: {
-                price: { amount: plan.price, currencyCode: "USD" },
-                ...offerDiscount(plan),
+                price: { amount: price, currencyCode: "USD" },
+                ...offerDiscount(plan, Boolean(addon)),
                 interval:
                   plan.billing_cycle === "yearly" ? "ANNUAL" : "EVERY_30_DAYS",
               },
@@ -225,6 +241,7 @@ export async function createCharge(
     shopify_subscription_id: subscriptionId,
     // Lets chatlivo.com send the merchant back to an unfinished approval
     confirmation_url: result.confirmationUrl,
+    with_ai_addon: Boolean(addon),
   }).catch(() => ({ ok: false }));
   if (!recorded.ok) {
     return { error: "We couldn't start the subscription. Please try again." };
