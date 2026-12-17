@@ -41,15 +41,25 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       : null;
 
   const intent = url.searchParams.get("intent") === "cancel" ? "cancel" : "view";
+  // chatlivo.com sends ai=1 when the card total includes the Livo AI add-on
+  const withAddon = url.searchParams.get("ai") === "1";
 
   // Coming from chatlivo.com with a plan chosen: create the charge and send
   // the merchant straight to Shopify's approval page. This is a page load, so
   // Shopify's own redirect out of the admin frame applies (a fetch POST cannot
   // leave the frame). The charge only exists once the merchant approves it.
   let subscribeError: string | null = null;
-  if (plan && intent !== "cancel" && plan.id !== state?.current_plan?.id) {
+  if (
+    plan &&
+    intent !== "cancel" &&
+    !(
+      plan.id === state?.current_plan?.id &&
+      (state?.current_ai_plan_id ?? null) ===
+        (withAddon ? (plan.ai_addon?.id ?? null) : null)
+    )
+  ) {
     const returnUrl = `https://${session.shop}/admin/apps/${process.env.SHOPIFY_API_KEY}/app/plans`;
-    const result = await createCharge(context, plan.id, returnUrl);
+    const result = await createCharge(context, plan.id, returnUrl, withAddon);
     if (result.confirmationUrl) {
       return context.redirect(result.confirmationUrl, { target: "_top" });
     }
