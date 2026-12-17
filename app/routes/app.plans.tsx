@@ -66,6 +66,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       charges.some((c) => c.status === "ACTIVE") ||
       Boolean(state?.shopify_subscription_id),
     frozen: charges.some((c) => c.status === "FROZEN"),
+    // Where the merchant picks a plan; the charge is approved on Shopify
+    plansUrl: `${import.meta.env.VITE_CHATLIVO_APP_URL}/settings/subscription-plans`,
   };
 };
 
@@ -84,7 +86,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
 };
 
 export default function Plans() {
-  const { state, plan, intent, subscribeError, hasPaidCharge, frozen } =
+  const { state, plan, intent, subscribeError, hasPaidCharge, frozen, plansUrl } =
     useLoaderData<typeof loader>();
   const fetcher = useFetcher<typeof action>();
   const busy = fetcher.state !== "idle";
@@ -115,13 +117,30 @@ export default function Plans() {
       )}
       <s-section heading="Your plan">
         <s-paragraph>
-          {state.current_plan
-            ? `You are on the ${state.current_plan.name} plan.`
-            : "You are on the Free plan."}{" "}
-          Paid plans are billed by Shopify on your Shopify invoice, and you can
-          cancel any time.
+          {hasPaidCharge
+            ? `You are on the ${state.current_plan?.name ?? "paid"} plan. It is billed by Shopify on your Shopify invoice, and you can cancel any time.`
+            : state.current_plan
+              ? `You are on the ${state.current_plan.name} plan. It is not billed by Shopify (for example a free trial), so there is no Shopify charge to cancel here.`
+              : "You are on the Free plan. Paid plans are billed by Shopify on your Shopify invoice, and you can cancel any time."}
         </s-paragraph>
       </s-section>
+
+      {!hasPaidCharge && (
+        <s-section heading="Choose a paid plan">
+          <s-stack gap="base">
+            <s-paragraph>
+              Pick a plan in Chatlivo. You then approve the charge on
+              Shopify&apos;s own subscription page, and nothing is charged
+              before you approve.
+            </s-paragraph>
+            <s-stack direction="inline">
+              <s-button variant="primary" href={plansUrl} target="_blank">
+                See plans in Chatlivo
+              </s-button>
+            </s-stack>
+          </s-stack>
+        </s-section>
+      )}
 
       {plan && subscribeError && (
         <s-section heading={`Subscribe to ${plan.name}`}>
