@@ -8,6 +8,7 @@ import {
   isRouteErrorResponse,
   useFetcher,
   useLoaderData,
+  useNavigate,
   useRevalidator,
   useRouteError,
 } from "react-router";
@@ -179,6 +180,9 @@ export default function AppIndex() {
   } = useLoaderData<typeof loader>();
   const fetcher = useFetcher<typeof action>();
   const revalidator = useRevalidator();
+  // In-app links go through the router: a plain href would load the page
+  // outside the admin frame, where the app cannot sign the merchant in
+  const navigate = useNavigate();
 
   // Back from the theme editor, the store or chatlivo.com: re-check the
   // setup steps so their status updates without a reload
@@ -345,7 +349,11 @@ export default function AppIndex() {
                 title="Your plan"
                 badge={<s-badge tone="info">{overview.plan_name ?? "Free"}</s-badge>}
                 text="Paid plans are billed by Shopify."
-                action={<s-button href="/app/plans">Manage plan</s-button>}
+                action={
+                  <s-button onClick={() => navigate("/app/plans")}>
+                    Manage plan
+                  </s-button>
+                }
               />
             </s-stack>
           </s-section>
