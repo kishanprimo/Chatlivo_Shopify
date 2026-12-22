@@ -348,7 +348,11 @@ export default function AppIndex() {
               <StatusRow
                 title="Your plan"
                 badge={<s-badge tone="info">{overview.plan_name ?? "Free"}</s-badge>}
-                text="Paid plans are billed by Shopify."
+                text={
+                  overview.plan_trial_ends_at
+                    ? `Free trial, ends ${formatDate(overview.plan_trial_ends_at)}. Not billed by Shopify. Paid plans are billed by Shopify.`
+                    : "Paid plans are billed by Shopify."
+                }
                 action={
                   <s-button onClick={() => navigate("/app/plans")}>
                     Manage plan
