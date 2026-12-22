@@ -220,6 +220,16 @@ function offerDiscount(plan: BillingPlan, withAddon: boolean) {
   };
 }
 
+// Opening the approval page can load the plans route twice for one click, and
+// each run created its own charge: Shopify showed one, the backend recorded
+// the other as the unapproved purchase, so chatlivo.com kept asking to
+// approve a charge the merchant had already approved. A repeat request for the
+// same plan within this window gets the charge just made. The window is short
+// because a declined charge cannot be approved again. One process runs the app
+// (see ecosystem.config.cjs), so a module-level map is enough.
+const RECENT_CHARGE_MS = 20_000;
+const recentCharges = new Map<string, { url: string; at: number }>();
+
 export type SubscribeResult =
   | { confirmationUrl: string; error?: undefined }
   | { error: string; confirmationUrl?: undefined };
@@ -243,6 +253,12 @@ export async function createCharge(
   ) {
     return { error: "You are already on this plan." };
   }
+  const recentKey = `${session.shop}:${plan.id}:${addon?.id ?? 0}`;
+  const recent = recentCharges.get(recentKey);
+  if (recent && Date.now() - recent.at < RECENT_CHARGE_MS) {
+    return { confirmationUrl: recent.url };
+  }
+
   // Plan and add-on are one charge, billed together every cycle
   const price = Math.round((plan.price + (addon?.price ?? 0)) * 100) / 100;
 
@@ -309,6 +325,12 @@ export async function createCharge(
   }).catch(() => ({ ok: false }));
   if (!recorded.ok) {
     return { error: "We couldn't start the subscription. Please try again." };
+  }
+
+  recentCharges.set(recentKey, { url: result.confirmationUrl, at: Date.now() });
+  // Keep the map small: drop entries past the window
+  for (const [key, value] of recentCharges) {
+    if (Date.now() - value.at >= RECENT_CHARGE_MS) recentCharges.delete(key);
   }
 
   return { confirmationUrl: result.confirmationUrl };
