@@ -1,11 +1,13 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
-import { useFetcher, useLoaderData } from "react-router";
+import { useState } from "react";
+import { useFetcher, useLoaderData, useNavigate } from "react-router";
 import { authenticate } from "../shopify.server";
 import {
   cancelCharges,
   createCharge,
   getActiveCharges,
   getBillingState,
+  reconcileStaleCharge,
   reportCharge,
 } from "../services/billing.server";
 
@@ -23,8 +25,10 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   // what the charges are now and tell the backend, so the plan shown is
   // always the verified one.
   let charges: Awaited<ReturnType<typeof getActiveCharges>> = [];
+  let chargesRead = false;
   try {
     charges = await getActiveCharges(admin);
+    chargesRead = true;
     for (const charge of charges) await reportCharge(session.shop, charge);
   } catch (error) {
     console.error(
@@ -33,7 +37,22 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     );
   }
 
-  const state = await getBillingState(session.shop);
+  let state = await getBillingState(session.shop);
+  // A paid plan that Shopify no longer lists (reinstall, missed uninstall
+  // webhook, cancelled in Shopify admin) is checked with Shopify and removed,
+  // so "Pro" can never stay current without a live charge.
+  if (
+    chargesRead &&
+    (await reconcileStaleCharge(
+      admin,
+      session.shop,
+      charges,
+      state?.shopify_subscription_id,
+    ))
+  ) {
+    state = await getBillingState(session.shop);
+  }
+
   const planId = Number(url.searchParams.get("plan"));
   const plan =
     Number.isInteger(planId) && planId > 0
@@ -58,7 +77,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         (withAddon ? (plan.ai_addon?.id ?? null) : null)
     )
   ) {
-    const returnUrl = `https://${session.shop}/admin/apps/${process.env.SHOPIFY_API_KEY}/app/plans`;
+    const returnUrl = `https://${session.shop}/admin/apps/${process.env.SHOPIFY_API_KEY}/app/plans?returned=1`;
     const result = await createCharge(context, plan.id, returnUrl, withAddon);
     if (result.confirmationUrl) {
       return context.redirect(result.confirmationUrl, { target: "_top" });
@@ -66,11 +85,18 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     subscribeError = result.error ?? "We couldn't start the subscription.";
   }
 
+  // Shopify sends the merchant back here whether they approved or declined
+  const returned = url.searchParams.get("returned") === "1";
+  const approvedNow = charges.some((c) => c.status === "ACTIVE");
+
   return {
     state,
     plan,
     intent,
     subscribeError,
+    // Back from Shopify without an active charge: declined or left unapproved
+    notApproved: returned && chargesRead && !approvedNow,
+    justApproved: returned && approvedNow,
     // Shopify's list, or the charge the backend granted the plan from
     hasPaidCharge:
       charges.some((c) => c.status === "ACTIVE") ||
@@ -95,11 +121,30 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   return { error: "Invalid request." };
 };
 
+type PlanRow = NonNullable<
+  Awaited<ReturnType<typeof getBillingState>>
+>["plans"][number];
+
+const money = (n: number) => `$${Number.isInteger(n) ? n : n.toFixed(2)}`;
+
 export default function Plans() {
-  const { state, plan, intent, subscribeError, hasPaidCharge, frozen, plansUrl } =
-    useLoaderData<typeof loader>();
+  const {
+    state,
+    plan,
+    intent,
+    subscribeError,
+    notApproved,
+    justApproved,
+    hasPaidCharge,
+    frozen,
+    plansUrl,
+  } = useLoaderData<typeof loader>();
   const fetcher = useFetcher<typeof action>();
+  const navigate = useNavigate();
   const busy = fetcher.state !== "idle";
+  const [cycle, setCycle] = useState<"monthly" | "yearly">(
+    state?.current_plan?.billing_cycle === "yearly" ? "yearly" : "monthly",
+  );
 
   if (!state) {
     return (
@@ -113,11 +158,38 @@ export default function Plans() {
   }
 
   const per = plan?.billing_cycle === "yearly" ? "year" : "month";
+  const current = state.current_plan;
+  const onFree = !hasPaidCharge && !current;
+  // Every plan is one Shopify charge: the plan plus its Livo AI add-on
+  const total = (p: PlanRow) =>
+    Math.round((p.price + (p.ai_addon?.price ?? 0)) * 100) / 100;
+  const isCurrent = (p: PlanRow) =>
+    current?.id === p.id && (state.current_ai_plan_id ?? null) === (p.ai_addon?.id ?? null);
+  const label = (p: PlanRow) => {
+    if (!current || current.billing_cycle !== p.billing_cycle) return "Choose plan";
+    return p.price > current.price ? "Upgrade" : "Downgrade";
+  };
+  const visible = state.plans.filter((p) => p.billing_cycle === cycle);
 
   return (
     <s-page heading="Chatlivo subscription">
       {fetcher.data?.error && (
         <s-banner tone="critical">{fetcher.data.error}</s-banner>
+      )}
+      {notApproved && (
+        <s-banner tone="warning" heading="The subscription was not approved">
+          Nothing was charged.{" "}
+          {current
+            ? `You are still on the ${current.name} plan.`
+            : "You are still on the Free plan."}{" "}
+          You can choose a plan again below.
+        </s-banner>
+      )}
+      {justApproved && (
+        <s-banner tone="success" heading="Subscription approved">
+          Your plan is now {current?.name ?? "updated"}. The charge appears in
+          your Shopify app charges.
+        </s-banner>
       )}
       {frozen && (
         <s-banner tone="warning" heading="Your subscription is on hold">
@@ -128,29 +200,99 @@ export default function Plans() {
       <s-section heading="Your plan">
         <s-paragraph>
           {hasPaidCharge
-            ? `You are on the ${state.current_plan?.name ?? "paid"} plan. It is billed by Shopify on your Shopify invoice, and you can cancel any time.`
-            : state.current_plan
-              ? `You are on the ${state.current_plan.name} plan. It is not billed by Shopify (for example a free trial), so there is no Shopify charge to cancel here.`
-              : "You are on the Free plan. Paid plans are billed by Shopify on your Shopify invoice, and you can cancel any time."}
+            ? `You are on the ${current?.name ?? "paid"} plan. It is billed by Shopify on your Shopify invoice. You can change or cancel it below, any time.`
+            : current
+              ? `You are on the ${current.name} plan. It is not billed by Shopify (for example a free trial), so there is no Shopify charge to cancel here.`
+              : "You are on the Free plan. Paid plans are billed by Shopify on your Shopify invoice. You can change or cancel any time."}
         </s-paragraph>
       </s-section>
 
-      {!hasPaidCharge && (
-        <s-section heading="Choose a paid plan">
-          <s-stack gap="base">
-            <s-paragraph>
-              Pick a plan in Chatlivo. You then approve the charge on
-              Shopify&apos;s own subscription page, and nothing is charged
-              before you approve.
-            </s-paragraph>
-            <s-stack direction="inline">
-              <s-button variant="primary" href={plansUrl} target="_blank">
-                See plans in Chatlivo
-              </s-button>
-            </s-stack>
+      <s-section heading="Choose a plan">
+        <s-stack gap="base">
+          <s-paragraph>
+            Pick a plan and approve the charge on Shopify&apos;s own
+            subscription page. Nothing is charged before you approve. Changing
+            plan replaces your current charge once you approve the new one.
+          </s-paragraph>
+          <s-stack direction="inline" gap="small-200">
+            <s-button
+              variant={cycle === "monthly" ? "primary" : "secondary"}
+              onClick={() => setCycle("monthly")}
+            >
+              Monthly
+            </s-button>
+            <s-button
+              variant={cycle === "yearly" ? "primary" : "secondary"}
+              onClick={() => setCycle("yearly")}
+            >
+              Yearly
+            </s-button>
           </s-stack>
-        </s-section>
-      )}
+
+          <s-stack gap="base">
+            <s-section heading="Free">
+              <s-stack gap="small-200">
+                <s-text>$0, 50 chat visitors per month, live chat widget.</s-text>
+                {onFree ? (
+                  <s-button disabled>Current plan</s-button>
+                ) : (
+                  <s-button
+                    tone="critical"
+                    disabled={busy || !hasPaidCharge}
+                    loading={busy}
+                    onClick={() =>
+                      fetcher.submit({ intent: "cancel" }, { method: "post" })
+                    }
+                  >
+                    Downgrade to Free
+                  </s-button>
+                )}
+              </s-stack>
+            </s-section>
+
+            {visible.map((p) => {
+              const ai = p.ai_addon ? "&ai=1" : "";
+              return (
+                <s-section key={p.id} heading={p.name}>
+                  <s-stack gap="small-200">
+                    <s-text>
+                      {`${money(total(p))} / ${p.billing_cycle === "yearly" ? "year" : "month"}${
+                        p.ai_addon ? `, includes the ${p.ai_addon.name} add-on` : ""
+                      }${
+                        p.offer_discount_percent
+                          ? `. ${p.offer_discount_percent}% off the first ${p.billing_cycle === "yearly" ? "year" : "month"}.`
+                          : ""
+                      }`}
+                    </s-text>
+                    <s-text>
+                      {`${p.limits.agents} agents, ${p.limits.domains} website${p.limits.domains === 1 ? "" : "s"}`}
+                    </s-text>
+                    <s-button
+                      variant="primary"
+                      disabled={isCurrent(p)}
+                      onClick={() => navigate(`/app/plans?plan=${p.id}${ai}`)}
+                    >
+                      {isCurrent(p) ? "Current plan" : label(p)}
+                    </s-button>
+                  </s-stack>
+                </s-section>
+              );
+            })}
+
+            <s-section heading="Custom Solutions">
+              <s-stack gap="small-200">
+                <s-text>
+                  Need more agents, websites or volume than the plans above?
+                  Contact us and we will set up a plan for you.
+                </s-text>
+                <s-button href={plansUrl} target="_blank">
+                  Contact us
+                </s-button>
+              </s-stack>
+            </s-section>
+          </s-stack>
+        </s-stack>
+      </s-section>
 
       {plan && subscribeError && (
         <s-section heading={`Subscribe to ${plan.name}`}>

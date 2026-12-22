@@ -121,6 +121,67 @@ export async function getActiveCharges(
   return json.data?.currentAppInstallation?.activeSubscriptions ?? [];
 }
 
+// The real status of one charge at Shopify, or null when Shopify no longer
+// knows it (for example after an uninstall and reinstall)
+export async function getChargeStatus(
+  admin: AdminContext["admin"],
+  id: string,
+): Promise<ShopifyCharge | null> {
+  const response = await admin.graphql(
+    `#graphql
+    query ChargeStatus($id: ID!) {
+      node(id: $id) {
+        ... on AppSubscription {
+          id
+          name
+          status
+          currentPeriodEnd
+          test
+        }
+      }
+    }`,
+    { variables: { id } },
+  );
+  const node = (await response.json()).data?.node;
+  return node?.id ? (node as ShopifyCharge) : null;
+}
+
+// Shopify is the source of truth. When the backend still holds a paid Shopify
+// plan that Shopify no longer lists as active (missed uninstall webhook,
+// reinstall, cancel in the Shopify admin), ask Shopify for that charge and
+// tell the backend what it really is, so the plan can never outlive its charge.
+// Returns true when the backend was corrected.
+export async function reconcileStaleCharge(
+  admin: AdminContext["admin"],
+  shop: string,
+  listed: ShopifyCharge[],
+  backendSubscriptionId: string | null | undefined,
+): Promise<boolean> {
+  if (!backendSubscriptionId) return false;
+  if (listed.some((c) => c.id === backendSubscriptionId)) return false;
+  try {
+    const charge = await getChargeStatus(admin, backendSubscriptionId);
+    // Unknown to Shopify (reinstalled store) counts as cancelled
+    await reportCharge(
+      shop,
+      charge ?? {
+        id: backendSubscriptionId,
+        name: "",
+        status: "CANCELLED",
+        currentPeriodEnd: null,
+        test: false,
+      },
+    );
+    return true;
+  } catch (error) {
+    console.error(
+      `Stale charge check failed for ${shop}:`,
+      error instanceof Error ? error.message : String(error),
+    );
+    return false;
+  }
+}
+
 // Tell the backend what Shopify says about a charge; it grants or removes
 // paid features from that, never from a URL parameter.
 export async function reportCharge(shop: string, charge: ShopifyCharge) {
