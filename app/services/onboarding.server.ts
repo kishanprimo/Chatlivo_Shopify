@@ -16,6 +16,8 @@ export type Onboarding = {
   overview?: {
     days: number;
     plan_name: string | null;
+    // When the plan's free trial ends, if one is running (older backends omit it)
+    plan_trial_ends_at?: string | null;
     ai_active: boolean;
     // Livo AI token pool in force; null when the workspace has none
     ai_plan?: {

@@ -63,6 +63,9 @@ export type BillingState = {
     billing_cycle: string;
   } | null;
   plans: BillingPlan[];
+  // A free trial of a paid plan that is running now. It is not a Shopify
+  // charge. Older backends do not send this field.
+  trial?: { plan_id: number; ends_at: string } | null;
   // The live Shopify charge the backend granted the plan from, if any
   shopify_subscription_id?: string | null;
   // The Livo AI plan the workspace has now, if any

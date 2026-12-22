@@ -107,8 +107,6 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       charges.some((c) => c.status === "ACTIVE") ||
       Boolean(state?.shopify_subscription_id),
     frozen: charges.some((c) => c.status === "FROZEN"),
-    // Where the merchant picks a plan; the charge is approved on Shopify
-    plansUrl: `${import.meta.env.VITE_CHATLIVO_APP_URL}/settings/subscription-plans`,
   };
 };
 
@@ -130,6 +128,14 @@ type PlanRow = NonNullable<
   Awaited<ReturnType<typeof getBillingState>>
 >["plans"][number];
 
+const endDate = (iso: string) =>
+  new Date(iso).toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+
 const money = (n: number) => `$${Number.isInteger(n) ? n : n.toFixed(2)}`;
 
 export default function Plans() {
@@ -143,7 +149,6 @@ export default function Plans() {
     planPageUrl,
     hasPaidCharge,
     frozen,
-    plansUrl,
   } = useLoaderData<typeof loader>();
   const fetcher = useFetcher<typeof action>();
   const busy = fetcher.state !== "idle";
@@ -164,13 +169,18 @@ export default function Plans() {
 
   const per = plan?.billing_cycle === "yearly" ? "year" : "month";
   const current = state.current_plan;
+  // A free trial of a paid plan is not a Shopify charge: no plan is "current"
+  // while it runs, so every paid plan can be bought from here
+  const trial = !hasPaidCharge ? (state.trial ?? null) : null;
   const onFree = !hasPaidCharge && !current;
   // Every plan is one Shopify charge: the plan plus its Livo AI add-on
   const total = (p: PlanRow) =>
     Math.round((p.price + (p.ai_addon?.price ?? 0)) * 100) / 100;
   const isCurrent = (p: PlanRow) =>
+    !trial &&
     current?.id === p.id && (state.current_ai_plan_id ?? null) === (p.ai_addon?.id ?? null);
   const label = (p: PlanRow) => {
+    if (trial) return "Choose plan";
     if (!current || current.billing_cycle !== p.billing_cycle) return "Choose plan";
     // The same plan with a different Livo AI add-on is not a price change
     if (current.id === p.id) return "Choose plan";
@@ -206,7 +216,9 @@ export default function Plans() {
       )}
       <s-section heading="Your plan">
         <s-paragraph>
-          {hasPaidCharge
+          {trial
+            ? `You are on a free trial of the ${current?.name ?? "paid"} plan. The trial ends on ${endDate(trial.ends_at)} and is not billed by Shopify. Choose a plan below to keep paid features after the trial; you approve the charge on Shopify first, and the trial is replaced by your new plan.`
+            : hasPaidCharge
             ? `You are on the ${current?.name ?? "paid"} plan. It is billed by Shopify on your Shopify invoice. You can change or cancel it below, any time.`
             : current
               ? `You are on the ${current.name} plan. It is not billed by Shopify (for example a free trial), so there is no Shopify charge to cancel here.`
@@ -288,17 +300,6 @@ export default function Plans() {
               );
             })}
 
-            <s-section heading="Custom Solutions">
-              <s-stack gap="small-200">
-                <s-text>
-                  Need more agents, websites or volume than the plans above?
-                  Contact us and we will set up a plan for you.
-                </s-text>
-                <s-button href={plansUrl} target="_blank">
-                  Contact us
-                </s-button>
-              </s-stack>
-            </s-section>
           </s-stack>
         </s-stack>
       </s-section>
