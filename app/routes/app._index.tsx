@@ -14,6 +14,7 @@ import {
 } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { authenticate } from "../shopify.server";
+import { reconcilePaidPlan } from "../services/billing.server";
 import {
   countProducts,
   searchProducts,
@@ -88,7 +89,14 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const context = await authenticate.admin(request);
   const { session } = context;
 
-  const onboarding = await getOnboarding(context);
+  let onboarding = await getOnboarding(context);
+
+  // The plan shown here comes from the backend. A paid plan that Shopify no
+  // longer lists (reinstall, missed uninstall webhook, cancelled in Shopify
+  // admin) is checked with Shopify first, so Home never keeps showing it.
+  if (onboarding.action === "login" && (await reconcilePaidPlan(context))) {
+    onboarding = await getOnboarding(context);
+  }
 
   // Not connected yet: right after install go straight to chatlivo.com (as
   // Tidio does), where the merchant logs in or registers; that connects this

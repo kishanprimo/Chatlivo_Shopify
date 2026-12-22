@@ -185,6 +185,29 @@ export async function reconcileStaleCharge(
   }
 }
 
+// For pages that show the plan without opening the Plans page (the app Home):
+// when the backend holds a paid Shopify plan, check it with Shopify and
+// correct the backend if Shopify no longer lists it. No Shopify call is made
+// for a workspace without a Shopify charge. Returns true when it corrected.
+export async function reconcilePaidPlan({
+  admin,
+  session,
+}: AdminContext): Promise<boolean> {
+  const state = await getBillingState(session.shop);
+  const id = state?.shopify_subscription_id;
+  if (!id) return false;
+  try {
+    const listed = await getActiveCharges(admin);
+    return await reconcileStaleCharge(admin, session.shop, listed, id);
+  } catch (error) {
+    console.error(
+      `Plan check failed for ${session.shop}:`,
+      error instanceof Error ? error.message : String(error),
+    );
+    return false;
+  }
+}
+
 // Tell the backend what Shopify says about a charge; it grants or removes
 // paid features from that, never from a URL parameter.
 export async function reportCharge(shop: string, charge: ShopifyCharge) {
