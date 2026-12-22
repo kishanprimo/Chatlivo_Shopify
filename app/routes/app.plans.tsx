@@ -1,6 +1,6 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { useState } from "react";
-import { useFetcher, useLoaderData, useNavigate } from "react-router";
+import { useFetcher, useLoaderData } from "react-router";
 import { authenticate } from "../shopify.server";
 import {
   cancelCharges,
@@ -20,6 +20,10 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const context = await authenticate.admin(request);
   const { admin, session } = context;
   const url = new URL(request.url);
+  // The app's plans page as a full page address. Choosing a plan opens it as a
+  // page load in the top window: only a page load can send the merchant out of
+  // the admin frame to Shopify's approval page (a client-side request cannot).
+  const planPageUrl = `https://${session.shop}/admin/apps/${process.env.SHOPIFY_API_KEY}/app/plans`;
 
   // Back from Shopify's approval page (or just opening the page): ask Shopify
   // what the charges are now and tell the backend, so the plan shown is
@@ -77,7 +81,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         (withAddon ? (plan.ai_addon?.id ?? null) : null)
     )
   ) {
-    const returnUrl = `https://${session.shop}/admin/apps/${process.env.SHOPIFY_API_KEY}/app/plans?returned=1`;
+    const returnUrl = `${planPageUrl}?returned=1`;
     const result = await createCharge(context, plan.id, returnUrl, withAddon);
     if (result.confirmationUrl) {
       return context.redirect(result.confirmationUrl, { target: "_top" });
@@ -95,6 +99,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     intent,
     subscribeError,
     // Back from Shopify without an active charge: declined or left unapproved
+    planPageUrl,
     notApproved: returned && chargesRead && !approvedNow,
     justApproved: returned && approvedNow,
     // Shopify's list, or the charge the backend granted the plan from
@@ -135,12 +140,12 @@ export default function Plans() {
     subscribeError,
     notApproved,
     justApproved,
+    planPageUrl,
     hasPaidCharge,
     frozen,
     plansUrl,
   } = useLoaderData<typeof loader>();
   const fetcher = useFetcher<typeof action>();
-  const navigate = useNavigate();
   const busy = fetcher.state !== "idle";
   const [cycle, setCycle] = useState<"monthly" | "yearly">(
     state?.current_plan?.billing_cycle === "yearly" ? "yearly" : "monthly",
@@ -167,6 +172,8 @@ export default function Plans() {
     current?.id === p.id && (state.current_ai_plan_id ?? null) === (p.ai_addon?.id ?? null);
   const label = (p: PlanRow) => {
     if (!current || current.billing_cycle !== p.billing_cycle) return "Choose plan";
+    // The same plan with a different Livo AI add-on is not a price change
+    if (current.id === p.id) return "Choose plan";
     return p.price > current.price ? "Upgrade" : "Downgrade";
   };
   const visible = state.plans.filter((p) => p.billing_cycle === cycle);
@@ -270,7 +277,9 @@ export default function Plans() {
                     <s-button
                       variant="primary"
                       disabled={isCurrent(p)}
-                      onClick={() => navigate(`/app/plans?plan=${p.id}${ai}`)}
+                      onClick={() =>
+                        window.open(`${planPageUrl}?plan=${p.id}${ai}`, "_top")
+                      }
                     >
                       {isCurrent(p) ? "Current plan" : label(p)}
                     </s-button>
