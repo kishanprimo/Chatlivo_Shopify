@@ -138,6 +138,38 @@ const endDate = (iso: string) =>
 
 const money = (n: number) => `$${Number.isInteger(n) ? n : n.toFixed(2)}`;
 
+// What the plan gives, so plans of one cycle can be told apart (Pro and
+// Business share agents and websites and differ in tags)
+const limitsText = (p: PlanRow) => {
+  const l = p.limits;
+  const parts = [
+    `${l.agents} agents`,
+    `${l.domains} website${l.domains === 1 ? "" : "s"}`,
+  ];
+  if (typeof l.tags === "number") {
+    parts.push(l.tags < 0 ? "unlimited tags" : `${l.tags} tag${l.tags === 1 ? "" : "s"}`);
+  }
+  parts.push(
+    l.monthly_chat_visitors < 0
+      ? "unlimited chat visitors"
+      : `${l.monthly_chat_visitors} chat visitors per month`,
+  );
+  return parts.join(", ");
+};
+
+// The offer as Shopify's approval page will show it. Keep in step with
+// offerDiscount in billing.server.ts: with the Livo AI add-on the discount is
+// a fixed amount off the plan price only, so "50% off" the card total would
+// promise more than the charge gives.
+const offerText = (p: PlanRow) => {
+  const percent = Number(p.offer_discount_percent) || 0;
+  if (percent <= 0 || percent >= 100) return "";
+  const per = p.billing_cycle === "yearly" ? "year" : "month";
+  if (!p.ai_addon) return `. ${percent}% off the first ${per}.`;
+  const amount = Math.round(p.price * percent) / 100;
+  return `. ${money(amount)} off the first ${per} (${percent}% off the ${p.name} plan price; the ${p.ai_addon.name} add-on is full price).`;
+};
+
 export default function Plans() {
   const {
     state,
@@ -168,7 +200,13 @@ export default function Plans() {
   }
 
   const per = plan?.billing_cycle === "yearly" ? "year" : "month";
-  const current = state.current_plan;
+  // The backend can report its own $0 Free plan as the current plan. That is
+  // the Free plan here, not a paid plan to "downgrade" from or to compare
+  // prices against.
+  const current =
+    state.current_plan && state.current_plan.price > 0
+      ? state.current_plan
+      : null;
   // A free trial of a paid plan is not a Shopify charge: no plan is "current"
   // while it runs, so every paid plan can be bought from here
   const trial = !hasPaidCharge ? (state.trial ?? null) : null;
@@ -181,7 +219,9 @@ export default function Plans() {
     current?.id === p.id && (state.current_ai_plan_id ?? null) === (p.ai_addon?.id ?? null);
   const label = (p: PlanRow) => {
     if (trial) return "Choose plan";
-    if (!current || current.billing_cycle !== p.billing_cycle) return "Choose plan";
+    // From Free every paid plan is an upgrade, monthly or yearly
+    if (!current) return "Upgrade";
+    if (current.billing_cycle !== p.billing_cycle) return "Choose plan";
     // The same plan with a different Livo AI add-on is not a price change
     if (current.id === p.id) return "Choose plan";
     return p.price > current.price ? "Upgrade" : "Downgrade";
@@ -277,15 +317,9 @@ export default function Plans() {
                     <s-text>
                       {`${money(total(p))} / ${p.billing_cycle === "yearly" ? "year" : "month"}${
                         p.ai_addon ? `, includes the ${p.ai_addon.name} add-on` : ""
-                      }${
-                        p.offer_discount_percent
-                          ? `. ${p.offer_discount_percent}% off the first ${p.billing_cycle === "yearly" ? "year" : "month"}.`
-                          : ""
-                      }`}
+                      }${offerText(p)}`}
                     </s-text>
-                    <s-text>
-                      {`${p.limits.agents} agents, ${p.limits.domains} website${p.limits.domains === 1 ? "" : "s"}`}
-                    </s-text>
+                    <s-text>{limitsText(p)}</s-text>
                     <s-button
                       variant="primary"
                       disabled={isCurrent(p)}

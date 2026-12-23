@@ -49,7 +49,10 @@ export type BillingPlan = {
   limits: {
     agents: number;
     domains: number;
+    // -1 means unlimited
     monthly_chat_visitors: number;
+    // Older backends do not send this field
+    tags?: number;
     whatsapp_channel: boolean;
     branding: boolean;
   };
