@@ -157,17 +157,26 @@ const limitsText = (p: PlanRow) => {
   return parts.join(", ");
 };
 
+// The Livo AI Agent is part of every paid plan: one Shopify charge for the
+// plan plus the agent. Show both prices so the total and the offer read true.
+const priceText = (p: PlanRow) => {
+  const per = p.billing_cycle === "yearly" ? "year" : "month";
+  if (!p.ai_addon) return `${money(p.price)} / ${per}`;
+  const total = Math.round((p.price + p.ai_addon.price) * 100) / 100;
+  return `${money(total)} / ${per} (${p.name} plan ${money(p.price)} + ${p.ai_addon.name} ${money(p.ai_addon.price)})`;
+};
+
 // The offer as Shopify's approval page will show it. Keep in step with
-// offerDiscount in billing.server.ts: with the Livo AI add-on the discount is
+// offerDiscount in billing.server.ts: with the Livo AI Agent the discount is
 // a fixed amount off the plan price only, so "50% off" the card total would
 // promise more than the charge gives.
 const offerText = (p: PlanRow) => {
   const percent = Number(p.offer_discount_percent) || 0;
   if (percent <= 0 || percent >= 100) return "";
   const per = p.billing_cycle === "yearly" ? "year" : "month";
-  if (!p.ai_addon) return `. ${percent}% off the first ${per}.`;
+  if (!p.ai_addon) return `Offer: ${percent}% off the first ${per}.`;
   const amount = Math.round(p.price * percent) / 100;
-  return `. ${money(amount)} off the first ${per} (${percent}% off the ${p.name} plan price; the ${p.ai_addon.name} add-on is full price).`;
+  return `Offer: ${money(amount)} off the first ${per} (${percent}% off the ${p.name} plan price). The ${p.ai_addon.name} price is not discounted.`;
 };
 
 export default function Plans() {
@@ -211,9 +220,6 @@ export default function Plans() {
   // while it runs, so every paid plan can be bought from here
   const trial = !hasPaidCharge ? (state.trial ?? null) : null;
   const onFree = !hasPaidCharge && !current;
-  // Every plan is one Shopify charge: the plan plus its Livo AI add-on
-  const total = (p: PlanRow) =>
-    Math.round((p.price + (p.ai_addon?.price ?? 0)) * 100) / 100;
   const isCurrent = (p: PlanRow) =>
     !trial &&
     current?.id === p.id && (state.current_ai_plan_id ?? null) === (p.ai_addon?.id ?? null);
@@ -314,12 +320,11 @@ export default function Plans() {
               return (
                 <s-section key={p.id} heading={p.name}>
                   <s-stack gap="small-200">
+                    <s-text>{priceText(p)}</s-text>
+                    {offerText(p) && <s-text>{offerText(p)}</s-text>}
                     <s-text>
-                      {`${money(total(p))} / ${p.billing_cycle === "yearly" ? "year" : "month"}${
-                        p.ai_addon ? `, includes the ${p.ai_addon.name} add-on` : ""
-                      }${offerText(p)}`}
+                      {`${limitsText(p)}${p.ai_addon ? `, ${p.ai_addon.name}` : ""}`}
                     </s-text>
-                    <s-text>{limitsText(p)}</s-text>
                     <s-button
                       variant="primary"
                       disabled={isCurrent(p)}
