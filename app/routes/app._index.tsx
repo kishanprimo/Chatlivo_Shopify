@@ -188,6 +188,9 @@ export default function AppIndex() {
   } = useLoaderData<typeof loader>();
   const fetcher = useFetcher<typeof action>();
   const revalidator = useRevalidator();
+  // Free has no Livo AI Agent: it comes with every paid plan, so say that
+  // instead of a bare "Not included" next to plan cards that include it
+  const onFreePlan = !overview?.plan_name || overview.plan_name === "Free";
   // In-app links go through the router: a plain href would load the page
   // outside the admin frame, where the app cannot sign the merchant in
   const navigate = useNavigate();
@@ -338,6 +341,8 @@ export default function AppIndex() {
                         ? "Free trial"
                         : (overview.ai_plan.name ?? "Active")}
                     </s-badge>
+                  ) : onFreePlan ? (
+                    <s-badge>Not on Free</s-badge>
                   ) : (
                     <s-badge>Not included</s-badge>
                   )
@@ -349,7 +354,9 @@ export default function AppIndex() {
                           ? `. This period ends ${formatDate(overview.ai_plan.period_end)}.`
                           : "."
                       }`
-                    : "Your workspace has no Livo AI plan."
+                    : onFreePlan
+                      ? "The Livo AI Agent comes with every paid plan. Choose one in Manage plan."
+                      : "Your workspace has no Livo AI plan."
                 }
               />
               <s-divider />
