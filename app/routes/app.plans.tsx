@@ -138,6 +138,25 @@ const endDate = (iso: string) =>
 
 const money = (n: number) => `$${Number.isInteger(n) ? n : n.toFixed(2)}`;
 
+// What the plan gives, so plans of one cycle can be told apart (Pro and
+// Business share agents and websites and differ in tags)
+const limitsText = (p: PlanRow) => {
+  const l = p.limits;
+  const parts = [
+    `${l.agents} agents`,
+    `${l.domains} website${l.domains === 1 ? "" : "s"}`,
+  ];
+  if (typeof l.tags === "number") {
+    parts.push(l.tags < 0 ? "unlimited tags" : `${l.tags} tag${l.tags === 1 ? "" : "s"}`);
+  }
+  parts.push(
+    l.monthly_chat_visitors < 0
+      ? "unlimited chat visitors"
+      : `${l.monthly_chat_visitors} chat visitors per month`,
+  );
+  return parts.join(", ");
+};
+
 // The offer as Shopify's approval page will show it. Keep in step with
 // offerDiscount in billing.server.ts: with the Livo AI add-on the discount is
 // a fixed amount off the plan price only, so "50% off" the card total would
@@ -300,9 +319,7 @@ export default function Plans() {
                         p.ai_addon ? `, includes the ${p.ai_addon.name} add-on` : ""
                       }${offerText(p)}`}
                     </s-text>
-                    <s-text>
-                      {`${p.limits.agents} agents, ${p.limits.domains} website${p.limits.domains === 1 ? "" : "s"}`}
-                    </s-text>
+                    <s-text>{limitsText(p)}</s-text>
                     <s-button
                       variant="primary"
                       disabled={isCurrent(p)}
